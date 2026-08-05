@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Last watched</title>
+<style>
+  :root {
+    --bg: #0d0f13;
+    --panel: #14161c;
+    --line: #23262f;
+    --text: #eceef2;
+    --dim: #868d9c;
+    --accent: #8b6bff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  header {
+    position: sticky; top: 0; z-index: 2;
+    display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+    padding: 16px 24px;
+    background: color-mix(in oklab, var(--panel) 92%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line);
+  }
+  header h1 {
+    margin: 0 6px 0 0; font-size: 15px; font-weight: 600;
+    letter-spacing: .01em; color: var(--text);
+  }
+  select {
+    background: #181b22; color: var(--text);
+    border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 12px; font: inherit; cursor: pointer;
+  }
+  select:disabled { opacity: 1; color: var(--dim); cursor: default; }
+  .tabs { display: flex; gap: 4px; background: #181b22; border: 1px solid var(--line); border-radius: 8px; padding: 3px; }
+  .tabs button {
+    background: transparent; color: var(--dim);
+    border: none; border-radius: 6px;
+    padding: 7px 16px; font: inherit; font-weight: 500; cursor: pointer;
+    transition: background .15s ease, color .15s ease;
+  }
+  .tabs button:hover { color: var(--text); }
+  .tabs button[aria-selected="true"] {
+    background: var(--accent); color: #fff;
+  }
+  .status { margin-left: auto; color: var(--dim); font-size: 13px; }
+  main { padding: 20px 24px 48px; max-width: 900px; margin: 0 auto; }
+  .row {
+    display: flex; align-items: center; gap: 16px;
+    padding: 12px; margin: 0 0 6px;
+    border-radius: 10px;
+    transition: background .15s ease;
+  }
+  .row:hover { background: var(--panel); }
+  .row img {
+    width: 46px; height: 69px; flex: none;
+    object-fit: cover; border-radius: 6px; background: #1d2028;
+    box-shadow: 0 2px 8px rgba(0,0,0,.35);
+  }
+  .title { flex: 1; min-width: 0; }
+  .title .name {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-weight: 500;
+  }
+  .title .sub { color: var(--dim); font-size: 13px; margin-top: 2px; }
+  .when { color: var(--dim); font-size: 13px; text-align: right; flex: none; }
+  .empty { color: var(--dim); padding: 40px 12px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Last Watched</h1>
+  <select id="user"></select>
+  <div class="tabs">
+    <button id="tab-movies" aria-selected="true">Movies</button>
+    <button id="tab-shows" aria-selected="false">Shows</button>
+  </div>
+  <span class="status" id="status"></span>
+</header>
+<main id="out"></main>
+
+<script>
+const LIMIT = 200;   // rows for movies / episodes scanned for shows
+
+// Same-origin base, tolerant of a configured base URL like /jellyfin/web/...
+const BASE = location.origin + location.pathname.replace(/\/web\/[^/]*$/, "");
+
+const $ = id => document.getElementById(id);
+let mode = "movies";
+let token = null;
+
+const fmt = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium", timeStyle: "short"
+});
+
+// Borrow the logged-in session the web client already stored.
+function readSession() {
+  const raw = localStorage.getItem("jellyfin_credentials");
+  if (!raw) throw new Error("No Jellyfin session found. Sign in to the web client first.");
+  const servers = (JSON.parse(raw).Servers || []).filter(s => s.AccessToken);
+  if (!servers.length) throw new Error("No Jellyfin session found. Sign in to the web client first.");
+  servers.sort((a, b) => (b.DateLastAccessed || 0) - (a.DateLastAccessed || 0));
+  return { token: servers[0].AccessToken, userId: servers[0].UserId };
+}
+
+async function api(path, params) {
+  const url = new URL(BASE + path);
+  Object.entries(params || {}).forEach(([k, v]) => url.searchParams.set(k, v));
+  const res = await fetch(url, {
+    headers: { Authorization: `MediaBrowser Token="${token}"` }
+  });
+  if (!res.ok) {
+    const err = new Error(`${res.status} ${res.statusText} on ${path}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+const poster = id => `${BASE}/Items/${id}/Images/Primary?maxHeight=126`;
+
+function render(rows) {
+  $("out").innerHTML = rows.length
+    ? rows.map(r => `
+        <div class="row">
+          <img src="${poster(r.imageId)}" alt="" loading="lazy">
+          <div class="title">
+            <div class="name">${r.name}</div>
+            ${r.sub ? `<div class="sub">${r.sub}</div>` : ""}
+          </div>
+          <div class="when">${fmt.format(new Date(r.date))}</div>
+        </div>`).join("")
+    : `<p class="empty">Nothing played yet for this user.</p>`;
+}
+
+async function loadMovies(userId) {
+  const data = await api("/Items", {
+    userId, includeItemTypes: "Movie", recursive: true,
+    filters: "IsPlayed", sortBy: "DatePlayed", sortOrder: "Descending",
+    limit: LIMIT
+  });
+  return data.Items
+    .filter(i => i.UserData?.LastPlayedDate)
+    .map(i => ({
+      imageId: i.Id,
+      name: i.Name,
+      sub: i.ProductionYear || "",
+      date: i.UserData.LastPlayedDate
+    }));
+}
+
+// Series carry no reliable LastPlayedDate, so roll up from episodes.
+async function loadShows(userId) {
+  const data = await api("/Items", {
+    userId, includeItemTypes: "Episode", recursive: true,
+    filters: "IsPlayed", sortBy: "DatePlayed", sortOrder: "Descending",
+    limit: LIMIT
+  });
+  const seen = new Map();
+  for (const ep of data.Items) {
+    const when = ep.UserData?.LastPlayedDate;
+    if (!when || !ep.SeriesId || seen.has(ep.SeriesId)) continue;
+    const code = ep.ParentIndexNumber != null && ep.IndexNumber != null
+      ? `S${String(ep.ParentIndexNumber).padStart(2, "0")}E${String(ep.IndexNumber).padStart(2, "0")} · `
+      : "";
+    seen.set(ep.SeriesId, {
+      imageId: ep.SeriesId,
+      name: ep.SeriesName,
+      sub: code + ep.Name,
+      date: when
+    });
+  }
+  return [...seen.values()];
+}
+
+async function refresh() {
+  const userId = $("user").value;
+  if (!userId) return;
+  $("status").textContent = "Loading…";
+  try {
+    render(await (mode === "movies" ? loadMovies(userId) : loadShows(userId)));
+    $("status").textContent = "";
+  } catch (e) {
+    $("out").innerHTML = `<p class="empty">${e.message}</p>`;
+    $("status").textContent = "";
+  }
+}
+
+function setMode(next) {
+  mode = next;
+  $("tab-movies").setAttribute("aria-selected", next === "movies");
+  $("tab-shows").setAttribute("aria-selected", next === "shows");
+  refresh();
+}
+
+$("tab-movies").onclick = () => setMode("movies");
+$("tab-shows").onclick  = () => setMode("shows");
+$("user").onchange = refresh;
+
+(async function init() {
+  let session;
+  try {
+    session = readSession();
+  } catch (e) {
+    $("out").innerHTML = `<p class="empty">${e.message}</p>`;
+    return;
+  }
+  token = session.token;
+
+  try {
+    // Admin session: list every user.
+    const users = await api("/Users");
+    $("user").innerHTML = users
+      .sort((a, b) => a.Name.localeCompare(b.Name))
+      .map(u => `<option value="${u.Id}">${u.Name}</option>`).join("");
+    if (session.userId) $("user").value = session.userId;
+  } catch (e) {
+    if (e.status !== 401 && e.status !== 403) {
+      $("out").innerHTML = `<p class="empty">${e.message}</p>`;
+      return;
+    }
+    // Non-admin: this user only.
+    const me = await api("/Users/Me");
+    $("user").innerHTML = `<option value="${me.Id}">${me.Name}</option>`;
+    $("user").disabled = true;
+  }
+  refresh();
+})();
+</script>
+</body>
+</html>
