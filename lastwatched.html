@@ -140,14 +140,11 @@ try {
 } catch { /* ignore unreadable prefs */ }
 const savePrefs = () => localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
 
-const fmt = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium", timeStyle: "short"
+// "Dec 5, 2026" in the viewer's local time zone (the browser default).
+const fmtDate = new Intl.DateTimeFormat("en-US", {
+  month: "short", day: "numeric", year: "numeric"
 });
-
-// Spreadsheet-friendly local timestamp for the CSV view: 2026-12-05 21:30
-const pad = n => String(n).padStart(2, "0");
-const stamp = d =>
-  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const showDate = iso => fmtDate.format(new Date(iso));
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -198,7 +195,7 @@ function renderList(list) {
         <div class="name">${esc(r.name)}</div>
         ${r.sub ? `<div class="sub">${esc(r.sub)}</div>` : ""}
       </div>
-      <div class="when">${fmt.format(new Date(r.date))}</div>
+      <div class="when">${showDate(r.date)}</div>
     </div>`).join("");
 }
 
@@ -213,7 +210,7 @@ function renderTable(list) {
       <tbody>${list.map(r => `
         <tr>
           <td>${esc(r.name)}${r.year ? ` (${r.year})` : ""}</td>
-          <td>${stamp(new Date(r.date))}</td>
+          <td>${showDate(r.date)}</td>
         </tr>`).join("")}
       </tbody>
     </table>`;

@@ -7,7 +7,8 @@ Updates to `jellyfin-web` will remove this file. You will need to reinstall afte
 Sign in to the Jellyfin web client first; the page reuses that session. Admins can pick any user from the dropdown. Everyone else sees only their own history.
 
 - **Movies / Shows**: Shows are grouped by series and list the most recently watched episode.
-- **List / CSV**: *List* is the poster view. *CSV* is a plain table (`Title (Year)` | `Date Completed`) that copies cleanly into a spreadsheet. Dates in the table use `YYYY-MM-DD HH:MM` in your local time.
+- **List / CSV**: *List* is the poster view. *CSV* is a plain table (`Title (Year)` | `Date Completed`) that copies cleanly into a spreadsheet.
+- **Dates** show as `Dec 5, 2026` in your local time zone, in both views.
 - **Sorting**: Sort by *Date watched* or *Name*. The button next to it reverses the order (Newest/Oldest first, A → Z/Z → A). In the CSV view you can also click a column header to sort by it, and click it again to reverse.
 
 Your view and sort choices are saved in the browser and restored on your next visit.
