@@ -3,6 +3,26 @@ A Jellyfin utility for viewing users' watch history from the browser. Simply dro
 
 Updates to `jellyfin-web` will remove this file. You will need to reinstall after updates, or see the apt hook below for automatic reinstallation.
 
+## Usage
+Sign in to the Jellyfin web client first; the page reuses that session. Admins can pick any user from the dropdown. Everyone else sees only their own history.
+
+- **Movies / Shows**: Shows are grouped by series and list the most recently watched episode.
+- **List / CSV**: *List* is the poster view. *CSV* is a plain table (`Title (Year)` | `Date Completed`) that copies cleanly into a spreadsheet. Dates in the table use `YYYY-MM-DD HH:MM` in your local time.
+- **Sorting**: Sort by *Date watched* or *Name*. The button next to it reverses the order (Newest/Oldest first, A → Z/Z → A). In the CSV view you can also click a column header to sort by it, and click it again to reverse.
+
+Your view and sort choices are saved in the browser and restored on your next visit.
+
+### How much history is loaded
+- **Movies** always load the user's full watch history.
+- **Shows** load quickly from the user's 200 most recently watched episodes. To get each show's last-watched date, the page has to load every watched episode, which can add up to thousands of items for heavy TV watchers. If there's more history than that, a **Load all** button appears in the top-right corner. Click it to build the list from the user's entire episode history. The full list is kept until you reload the page.
+
+Sorting and the CSV view only cover what's loaded. To sort or export every show a user has watched, click **Load all** first.
+
+## Updating
+Re-run the same `curl` command you used to install (see below). It overwrites the existing file in place, and no restart is needed. Then hard-refresh the page in your browser (Ctrl+Shift+R / Cmd+Shift+R) so you don't get a cached copy.
+
+The apt hook below does **not** update an existing install. It only puts the file back after a `jellyfin-web` upgrade removes it.
+
 ## Quick Setup
 Folder location can differ based on installation method. You can run `dirname "$(dpkg -L jellyfin-web | grep -m1 '/index\.html$')"` to help narrow things down.
 

@@ -72,6 +72,22 @@
   .title .sub { color: var(--dim); font-size: 13px; margin-top: 2px; }
   .when { color: var(--dim); font-size: 13px; text-align: right; flex: none; }
   .empty { color: var(--dim); padding: 40px 12px; text-align: center; }
+  .sort { display: flex; gap: 6px; align-items: center; }
+  .btn {
+    background: #181b22; color: var(--text);
+    border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 12px; font: inherit; cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--dim); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  td:last-child, th:last-child { white-space: nowrap; color: var(--dim); }
+  tbody tr:hover { background: var(--panel); }
+  th button {
+    background: none; border: none; padding: 0; cursor: pointer;
+    color: var(--dim); font: inherit; font-weight: 600;
+  }
+  th button:hover, th button.active { color: var(--text); }
 </style>
 </head>
 <body>
@@ -82,12 +98,25 @@
     <button id="tab-movies" aria-selected="true">Movies</button>
     <button id="tab-shows" aria-selected="false">Shows</button>
   </div>
+  <div class="tabs">
+    <button id="view-list" aria-selected="true">List</button>
+    <button id="view-table" aria-selected="false">CSV</button>
+  </div>
+  <div class="sort">
+    <select id="sort" aria-label="Sort by">
+      <option value="date">Date watched</option>
+      <option value="name">Name</option>
+    </select>
+    <button id="dir" class="btn" title="Reverse sort order"></button>
+  </div>
   <span class="status" id="status"></span>
+  <button id="load-all" class="btn" hidden>Load all</button>
 </header>
 <main id="out"></main>
 
 <script>
-const LIMIT = 200;   // rows for movies / episodes scanned for shows
+const SHOWS_LIMIT = 200;  // episodes scanned for the quick Shows list; "Load all" lifts it
+const IDS_PER_REQUEST = 100;  // keep ?ids= URLs well under server URL-length limits
 
 // Same-origin base, tolerant of a configured base URL like /jellyfin/web/...
 const BASE = location.origin + location.pathname.replace(/\/web\/[^/]*$/, "");
@@ -95,10 +124,35 @@ const BASE = location.origin + location.pathname.replace(/\/web\/[^/]*$/, "");
 const $ = id => document.getElementById(id);
 let mode = "movies";
 let token = null;
+let rows = [];       // last loaded rows, re-sorted/re-rendered without refetching
+let loadSeq = 0;     // ignore responses from superseded loads
+const fullShows = new Map();  // userId -> full show history, kept for this visit
+
+// View + sort preferences, remembered between visits.
+const PREFS_KEY = "lastwatched-jf";
+const DEFAULT_DIR = { date: "desc", name: "asc" };
+const prefs = { view: "list", sort: "date", dir: "desc" };
+try {
+  const saved = JSON.parse(localStorage.getItem(PREFS_KEY)) || {};
+  if (["list", "table"].includes(saved.view)) prefs.view = saved.view;
+  if (saved.sort in DEFAULT_DIR) prefs.sort = saved.sort;
+  if (["asc", "desc"].includes(saved.dir)) prefs.dir = saved.dir;
+} catch { /* ignore unreadable prefs */ }
+const savePrefs = () => localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
 
 const fmt = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium", timeStyle: "short"
 });
+
+// Spreadsheet-friendly local timestamp for the CSV view: 2026-12-05 21:30
+const pad = n => String(n).padStart(2, "0");
+const stamp = d =>
+  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
 // Borrow the logged-in session the web client already stored.
 function readSession() {
@@ -126,45 +180,90 @@ async function api(path, params) {
 
 const poster = id => `${BASE}/Items/${id}/Images/Primary?maxHeight=126`;
 
-function render(rows) {
-  $("out").innerHTML = rows.length
-    ? rows.map(r => `
-        <div class="row">
-          <img src="${poster(r.imageId)}" alt="" loading="lazy">
-          <div class="title">
-            <div class="name">${r.name}</div>
-            ${r.sub ? `<div class="sub">${r.sub}</div>` : ""}
-          </div>
-          <div class="when">${fmt.format(new Date(r.date))}</div>
-        </div>`).join("")
-    : `<p class="empty">Nothing played yet for this user.</p>`;
+function sorted(list) {
+  const sign = prefs.dir === "asc" ? 1 : -1;
+  const byDate = (a, b) => (Date.parse(a.date) - Date.parse(b.date)) * sign;
+  const byName = (a, b) => collator.compare(a.name, b.name) * sign;
+  // Ties fall back to the other key so the order is stable and predictable.
+  return [...list].sort(prefs.sort === "name"
+    ? (a, b) => byName(a, b) || byDate(a, b)
+    : (a, b) => byDate(a, b) || byName(a, b));
 }
 
+function renderList(list) {
+  return list.map(r => `
+    <div class="row">
+      <img src="${poster(r.imageId)}" alt="" loading="lazy">
+      <div class="title">
+        <div class="name">${esc(r.name)}</div>
+        ${r.sub ? `<div class="sub">${esc(r.sub)}</div>` : ""}
+      </div>
+      <div class="when">${fmt.format(new Date(r.date))}</div>
+    </div>`).join("");
+}
+
+function renderTable(list) {
+  const head = (key, label) => {
+    const arrow = prefs.sort === key ? (prefs.dir === "asc" ? " ▲" : " ▼") : "";
+    return `<th><button data-sort="${key}" class="${arrow ? "active" : ""}">${label}${arrow}</button></th>`;
+  };
+  return `
+    <table>
+      <thead><tr>${head("name", "Title (Year)")}${head("date", "Date Completed")}</tr></thead>
+      <tbody>${list.map(r => `
+        <tr>
+          <td>${esc(r.name)}${r.year ? ` (${r.year})` : ""}</td>
+          <td>${stamp(new Date(r.date))}</td>
+        </tr>`).join("")}
+      </tbody>
+    </table>`;
+}
+
+function render() {
+  if (!rows.length) {
+    $("out").innerHTML = `<p class="empty">Nothing played yet for this user.</p>`;
+    return;
+  }
+  const list = sorted(rows);
+  $("out").innerHTML = prefs.view === "table" ? renderTable(list) : renderList(list);
+}
+
+// Movies load in full: one item per movie keeps this cheap even for big libraries.
 async function loadMovies(userId) {
   const data = await api("/Items", {
     userId, includeItemTypes: "Movie", recursive: true,
     filters: "IsPlayed", sortBy: "DatePlayed", sortOrder: "Descending",
-    limit: LIMIT
+    enableImages: false
   });
-  return data.Items
+  const list = data.Items
     .filter(i => i.UserData?.LastPlayedDate)
     .map(i => ({
       imageId: i.Id,
       name: i.Name,
+      year: i.ProductionYear || "",
       sub: i.ProductionYear || "",
       date: i.UserData.LastPlayedDate
     }));
+  return { list, capped: false };
 }
 
-// Series carry no reliable LastPlayedDate, so roll up from episodes.
-async function loadShows(userId) {
-  const data = await api("/Items", {
+// Played episodes, newest first. With no limit this is the user's entire history,
+// fetched in one request: paging could skip or repeat episodes that share a played
+// timestamp (common after "mark season as played").
+function fetchEpisodes(userId, limit) {
+  return api("/Items", {
     userId, includeItemTypes: "Episode", recursive: true,
     filters: "IsPlayed", sortBy: "DatePlayed", sortOrder: "Descending",
-    limit: LIMIT
+    enableImages: false,
+    ...(limit ? { limit } : {})
   });
+}
+
+// Series carry no reliable LastPlayedDate, so roll up from episodes:
+// the first (newest) episode seen for each series wins.
+function rollUp(episodes) {
   const seen = new Map();
-  for (const ep of data.Items) {
+  for (const ep of episodes) {
     const when = ep.UserData?.LastPlayedDate;
     if (!when || !ep.SeriesId || seen.has(ep.SeriesId)) continue;
     const code = ep.ParentIndexNumber != null && ep.IndexNumber != null
@@ -173,23 +272,81 @@ async function loadShows(userId) {
     seen.set(ep.SeriesId, {
       imageId: ep.SeriesId,
       name: ep.SeriesName,
+      year: "",
       sub: code + ep.Name,
       date: when
     });
   }
-  return [...seen.values()];
+  return seen;
+}
+
+// Episodes don't carry their series' year; fetch it for the CSV view.
+async function addSeriesYears(userId, seen) {
+  const ids = [...seen.keys()];
+  for (let i = 0; i < ids.length; i += IDS_PER_REQUEST) {
+    try {
+      const series = await api("/Items", {
+        userId, ids: ids.slice(i, i + IDS_PER_REQUEST).join(","), enableImages: false
+      });
+      for (const s of series.Items) {
+        if (seen.has(s.Id)) seen.get(s.Id).year = s.ProductionYear || "";
+      }
+    } catch { /* years are cosmetic; show titles without them */ }
+  }
+}
+
+async function loadShows(userId) {
+  if (fullShows.has(userId)) return { list: fullShows.get(userId), capped: false };
+  const data = await fetchEpisodes(userId, SHOWS_LIMIT);
+  const seen = rollUp(data.Items);
+  await addSeriesYears(userId, seen);
+  return { list: [...seen.values()], capped: data.Items.length >= SHOWS_LIMIT };
+}
+
+function setStatus(text, canLoadAll = false, detail = "") {
+  $("status").textContent = text;
+  $("status").title = detail;
+  $("load-all").hidden = !canLoadAll;
 }
 
 async function refresh() {
   const userId = $("user").value;
   if (!userId) return;
-  $("status").textContent = "Loading…";
+  const seq = ++loadSeq;
+  setStatus("Loading…");
   try {
-    render(await (mode === "movies" ? loadMovies(userId) : loadShows(userId)));
-    $("status").textContent = "";
+    const { list, capped } = await (mode === "movies" ? loadMovies(userId) : loadShows(userId));
+    if (seq !== loadSeq) return;
+    rows = list;
+    render();
+    setStatus(capped ? `From the last ${SHOWS_LIMIT} episodes watched` : "", capped);
   } catch (e) {
-    $("out").innerHTML = `<p class="empty">${e.message}</p>`;
-    $("status").textContent = "";
+    if (seq !== loadSeq) return;
+    rows = [];
+    $("out").innerHTML = `<p class="empty">${esc(e.message)}</p>`;
+    setStatus("");
+  }
+}
+
+// Replace the quick Shows list with one built from the user's entire episode history.
+async function loadAllShows() {
+  const userId = $("user").value;
+  const seq = ++loadSeq;
+  setStatus("Loading full show history…");
+  try {
+    const data = await fetchEpisodes(userId);
+    if (seq !== loadSeq) return;
+    const seen = rollUp(data.Items);
+    setStatus(`Looking up ${seen.size.toLocaleString()} shows…`);
+    await addSeriesYears(userId, seen);
+    if (seq !== loadSeq) return;
+    rows = [...seen.values()];
+    fullShows.set(userId, rows);
+    render();
+    setStatus(`All ${data.Items.length.toLocaleString()} episodes watched`);
+  } catch (e) {
+    if (seq !== loadSeq) return;
+    setStatus("Couldn't load full history", true, e.message);  // keep the quick list; allow retry
   }
 }
 
@@ -200,9 +357,43 @@ function setMode(next) {
   refresh();
 }
 
+// Sync the view/sort controls with prefs.
+function syncControls() {
+  $("view-list").setAttribute("aria-selected", prefs.view === "list");
+  $("view-table").setAttribute("aria-selected", prefs.view === "table");
+  $("sort").value = prefs.sort;
+  $("dir").textContent = prefs.sort === "name"
+    ? (prefs.dir === "asc" ? "A → Z" : "Z → A")
+    : (prefs.dir === "asc" ? "Oldest first" : "Newest first");
+}
+
+function update(changes) {
+  Object.assign(prefs, changes);
+  savePrefs();
+  syncControls();
+  if (rows.length) render();
+}
+
+// Choosing a sort key starts in its natural direction; choosing it again flips it.
+function sortBy(key) {
+  update(prefs.sort === key
+    ? { dir: prefs.dir === "asc" ? "desc" : "asc" }
+    : { sort: key, dir: DEFAULT_DIR[key] });
+}
+
 $("tab-movies").onclick = () => setMode("movies");
 $("tab-shows").onclick  = () => setMode("shows");
+$("view-list").onclick  = () => update({ view: "list" });
+$("view-table").onclick = () => update({ view: "table" });
+$("sort").onchange = e => update({ sort: e.target.value, dir: DEFAULT_DIR[e.target.value] });
+$("dir").onclick = () => update({ dir: prefs.dir === "asc" ? "desc" : "asc" });
+$("out").onclick = e => {
+  const btn = e.target.closest("th button[data-sort]");
+  if (btn) sortBy(btn.dataset.sort);
+};
+$("load-all").onclick = loadAllShows;
 $("user").onchange = refresh;
+syncControls();
 
 (async function init() {
   let session;
@@ -219,7 +410,7 @@ $("user").onchange = refresh;
     const users = await api("/Users");
     $("user").innerHTML = users
       .sort((a, b) => a.Name.localeCompare(b.Name))
-      .map(u => `<option value="${u.Id}">${u.Name}</option>`).join("");
+      .map(u => `<option value="${u.Id}">${esc(u.Name)}</option>`).join("");
     if (session.userId) $("user").value = session.userId;
   } catch (e) {
     if (e.status !== 401 && e.status !== 403) {
@@ -228,7 +419,7 @@ $("user").onchange = refresh;
     }
     // Non-admin: this user only.
     const me = await api("/Users/Me");
-    $("user").innerHTML = `<option value="${me.Id}">${me.Name}</option>`;
+    $("user").innerHTML = `<option value="${me.Id}">${esc(me.Name)}</option>`;
     $("user").disabled = true;
   }
   refresh();
