@@ -151,6 +151,12 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
+const SESSION_EXPIRED = "Your Jellyfin session has expired. Sign in to the web client again, then reload this page.";
+
+function showError(message) {
+  $("out").innerHTML = `<p class="empty">${esc(message)}</p>`;
+}
+
 // Borrow the logged-in session the web client already stored.
 function readSession() {
   const raw = localStorage.getItem("jellyfin_credentials");
@@ -168,7 +174,8 @@ async function api(path, params) {
     headers: { Authorization: `MediaBrowser Token="${token}"` }
   });
   if (!res.ok) {
-    const err = new Error(`${res.status} ${res.statusText} on ${path}`);
+    const err = new Error(res.status === 401 ? SESSION_EXPIRED
+      : `${res.status} ${res.statusText} on ${path}`);
     err.status = res.status;
     throw err;
   }
@@ -320,7 +327,7 @@ async function refresh() {
   } catch (e) {
     if (seq !== loadSeq) return;
     rows = [];
-    $("out").innerHTML = `<p class="empty">${esc(e.message)}</p>`;
+    showError(e.message);
     setStatus("");
   }
 }
@@ -393,31 +400,26 @@ $("user").onchange = refresh;
 syncControls();
 
 (async function init() {
-  let session;
   try {
-    session = readSession();
-  } catch (e) {
-    $("out").innerHTML = `<p class="empty">${e.message}</p>`;
-    return;
-  }
-  token = session.token;
-
-  try {
-    // Admin session: list every user.
-    const users = await api("/Users");
-    $("user").innerHTML = users
-      .sort((a, b) => a.Name.localeCompare(b.Name))
-      .map(u => `<option value="${u.Id}">${esc(u.Name)}</option>`).join("");
-    if (session.userId) $("user").value = session.userId;
-  } catch (e) {
-    if (e.status !== 401 && e.status !== 403) {
-      $("out").innerHTML = `<p class="empty">${e.message}</p>`;
-      return;
+    const session = readSession();
+    token = session.token;
+    try {
+      // Admin session: list every user.
+      const users = await api("/Users");
+      $("user").innerHTML = users
+        .sort((a, b) => a.Name.localeCompare(b.Name))
+        .map(u => `<option value="${u.Id}">${esc(u.Name)}</option>`).join("");
+      if (session.userId) $("user").value = session.userId;
+    } catch (e) {
+      if (e.status !== 401 && e.status !== 403) throw e;
+      // Non-admin: this user only. An expired session fails here too, with a clear message.
+      const me = await api("/Users/Me");
+      $("user").innerHTML = `<option value="${me.Id}">${esc(me.Name)}</option>`;
+      $("user").disabled = true;
     }
-    // Non-admin: this user only.
-    const me = await api("/Users/Me");
-    $("user").innerHTML = `<option value="${me.Id}">${esc(me.Name)}</option>`;
-    $("user").disabled = true;
+  } catch (e) {
+    showError(e.message);
+    return;
   }
   refresh();
 })();
