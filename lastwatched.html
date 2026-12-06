@@ -112,7 +112,7 @@
   <span class="status" id="status"></span>
   <button id="load-all" class="btn" hidden>Load all</button>
 </header>
-<main id="out"></main>
+<main id="out" aria-busy="true"></main>
 
 <script>
 const SHOWS_LIMIT = 200;  // episodes scanned for the quick Shows list; "Load all" lifts it
@@ -155,7 +155,11 @@ const SESSION_EXPIRED = "Your Jellyfin session has expired. Sign in to the web c
 
 function showError(message) {
   $("out").innerHTML = `<p class="empty">${esc(message)}</p>`;
+  setBusy(false);
 }
+
+// Marks the list as loading for assistive tech (and lets tests wait for a settled page).
+const setBusy = busy => $("out").setAttribute("aria-busy", busy);
 
 // Borrow the logged-in session the web client already stored.
 function readSession() {
@@ -315,8 +319,9 @@ function setStatus(text, canLoadAll = false, detail = "") {
 
 async function refresh() {
   const userId = $("user").value;
-  if (!userId) return;
+  if (!userId) return setBusy(false);
   const seq = ++loadSeq;
+  setBusy(true);
   setStatus("Loading…");
   try {
     const { list, capped } = await (mode === "movies" ? loadMovies(userId) : loadShows(userId));
@@ -324,6 +329,7 @@ async function refresh() {
     rows = list;
     render();
     setStatus(capped ? `From the last ${SHOWS_LIMIT} episodes watched` : "", capped);
+    setBusy(false);
   } catch (e) {
     if (seq !== loadSeq) return;
     rows = [];
@@ -336,6 +342,7 @@ async function refresh() {
 async function loadAllShows() {
   const userId = $("user").value;
   const seq = ++loadSeq;
+  setBusy(true);
   setStatus("Loading full show history…");
   try {
     const data = await fetchEpisodes(userId);
@@ -348,9 +355,11 @@ async function loadAllShows() {
     fullShows.set(userId, rows);
     render();
     setStatus(`All ${data.Items.length.toLocaleString()} episodes watched`);
+    setBusy(false);
   } catch (e) {
     if (seq !== loadSeq) return;
     setStatus("Couldn't load full history", true, e.message);  // keep the quick list; allow retry
+    setBusy(false);
   }
 }
 

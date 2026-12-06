@@ -60,3 +60,17 @@ EOF
 
 > [!NOTE]
 > This will not automatically install the script. Either do an update, or manually run the curl command to initialize the HTML file.
+
+## Development
+The page is a single self-contained file, `lastwatched.html`. There is no build step. Edit it directly.
+
+### Tests
+Browser tests live in `tests/`. They load the page in headless Chromium against a fake Jellyfin API, so no server is needed. They need [uv](https://docs.astral.sh/uv/):
+
+```sh
+uv sync
+uv run playwright install chromium   # first time only; on Linux add --with-deps
+uv run pytest
+```
+
+The tests also run on GitHub on every push and pull request.
