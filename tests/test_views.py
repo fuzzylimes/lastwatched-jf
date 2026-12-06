@@ -21,15 +21,16 @@ def test_list_view_shows_title_year_and_date(open_app, movies):
         ("Alien", "1979", "Nov 20, 2026"),
         ("Untitled", "", "Oct 1, 2026"),
     ]
+    assert app.list_numbers() == [3, 2, 1]
 
 
 def test_csv_view_shows_title_year_and_date_completed(open_app, movies):
     app = open_app().click("#view-table")
-    assert app.csv_header() == ["Title (Year)", "Date Completed ▼"]
+    assert app.csv_header() == ["#", "Title (Year)", "Date Completed ▼"]
     assert app.csv_rows() == [
-        ("Zodiac (2007)", "Dec 4, 2026"),
-        ("Alien (1979)", "Nov 20, 2026"),
-        ("Untitled", "Oct 1, 2026"),
+        ("3", "Zodiac (2007)", "Dec 4, 2026"),
+        ("2", "Alien (1979)", "Nov 20, 2026"),
+        ("1", "Untitled", "Oct 1, 2026"),
     ]
 
 
@@ -55,19 +56,22 @@ def test_shows_csv_uses_series_premiere_year(open_app, fake):
     fake.episode("Andor", utc("2026-11-01 20:00"))
     fake.series_years = {"s-Severance": 2022, "s-Andor": 2022}
     app = open_app().click("#tab-shows").click("#view-table")
-    assert app.csv_rows() == [("Severance (2022)", "Dec 3, 2026"), ("Andor (2022)", "Nov 1, 2026")]
+    assert app.csv_rows() == [("2", "Severance (2022)", "Dec 3, 2026"), ("1", "Andor (2022)", "Nov 1, 2026")]
 
 
 def test_shows_still_listed_when_year_lookup_fails(open_app, fake):
     fake.episode("Severance", utc("2026-12-03 20:00"))
     fake.fail = lambda path, q: 500 if "ids" in q else None
     app = open_app().click("#tab-shows").click("#view-table")
-    assert app.csv_rows() == [("Severance", "Dec 3, 2026")]
+    assert app.csv_rows() == [("1", "Severance", "Dec 3, 2026")]
 
 
 def test_empty_history(open_app):
     app = open_app()
-    assert app.message() == "Nothing played yet for this user."
+    assert app.message() == "Nothing watched in 2026."
+    assert app.status() == "0 movies in 2026"
+    assert app.year("all").message() == "Nothing played yet for this user."
+    assert app.status() == "0 movies"
 
 
 @pytest.mark.parametrize("timezone_id, locale, expected", [
@@ -79,7 +83,7 @@ def test_dates_use_viewers_time_zone_and_fixed_format(open_app, fake, timezone_i
     fake.movie("Late Night", utc("2026-12-05 03:00"))
     app = open_app(timezone_id=timezone_id, locale=locale)
     assert app.text(".row .when") == expected
-    assert app.click("#view-table").csv_rows()[0][1] == expected
+    assert app.click("#view-table").csv_rows()[0][2] == expected
 
 
 def test_view_and_sort_are_remembered(open_app, movies):

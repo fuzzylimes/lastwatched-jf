@@ -52,7 +52,7 @@ def test_csv_header_click_sorts_and_second_click_reverses(open_app, movies):
     app = open_app().click("#view-table")
     app.click("th button[data-sort=name]")
     assert app.csv_titles() == A_TO_Z
-    assert app.csv_header() == ["Title (Year) ▲", "Date Completed"]
+    assert app.csv_header() == ["#", "Title (Year) ▲", "Date Completed"]
     assert (app.page.input_value("#sort"), app.text("#dir")) == ("name", "A → Z")
     app.click("th button[data-sort=name]")
     assert app.csv_titles() == A_TO_Z[::-1]
@@ -104,5 +104,5 @@ def test_same_day_shows_ordered_by_latest_episode_time(open_app, fake):
 def test_identical_names_fall_back_to_date_order(open_app, fake):
     fake.movie("Dune", utc("2021-10-22 20:00"), 2021)
     fake.movie("Dune", utc("2024-03-01 20:00"), 1984)
-    app = open_app().select("#sort", "name").click("#view-table")
-    assert [r[0] for r in app.csv_rows()] == ["Dune (2021)", "Dune (1984)"]
+    app = open_app().year("all").select("#sort", "name").click("#view-table")
+    assert [r[1] for r in app.csv_rows()] == ["Dune (2021)", "Dune (1984)"]

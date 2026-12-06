@@ -19,6 +19,7 @@ PAGE_FILE = Path(os.environ.get("LASTWATCHED_PAGE")
                  or Path(__file__).resolve().parent.parent / "lastwatched.html")
 ORIGIN = "http://jf.test"
 PAGE_URL = f"{ORIGIN}/web/lastwatched.html"
+NOW = "2026-12-06T12:00:00Z"   # the browser's clock in tests; the default year is 2026
 
 
 def utc(text):
@@ -149,12 +150,24 @@ class App:
     def csv_header(self):
         return self.page.locator("thead th").all_inner_texts()
 
+    def list_numbers(self):
+        return [int(n) for n in self.page.locator(".row .num").all_inner_texts()]
+
     def csv_rows(self):
+        """CSV rows as (#, title (year), date completed)."""
         return [tuple(r.locator("td").all_inner_texts()) for r in self.page.locator("tbody tr").all()]
 
     def csv_titles(self):
         """CSV titles without the ' (Year)' suffix."""
-        return [row[0].rsplit(" (", 1)[0] for row in self.csv_rows()]
+        return [row[1].rsplit(" (", 1)[0] for row in self.csv_rows()]
+
+    def years(self):
+        """Year dropdown options, as shown."""
+        return self.page.locator("#year option").all_inner_texts()
+
+    def year(self, value):
+        """Choose a year ("all" or e.g. 2025) and wait for the page to settle."""
+        return self.select("#year", str(value))
 
     def text(self, selector):
         return self.page.inner_text(selector)
@@ -176,17 +189,18 @@ def fake():
 
 @pytest.fixture
 def open_app(browser, fake):
-    """open_app(timezone=..., locale=..., prefs=..., credentials=...) -> settled App.
+    """open_app(timezone_id=..., locale=..., now=..., prefs=..., credentials=...) -> settled App.
 
     Fails the test if the page throws an uncaught JS error.
     """
     contexts, errors = [], []
 
-    def _open(timezone_id="UTC", locale="en-US", prefs=None,
+    def _open(timezone_id="UTC", locale="en-US", now=NOW, prefs=None,
               credentials={"Servers": [{"AccessToken": "token", "UserId": "u1", "DateLastAccessed": 1}]}):
         context = browser.new_context(timezone_id=timezone_id, locale=locale,
                                       viewport={"width": 1000, "height": 700})
         contexts.append(context)
+        context.clock.set_fixed_time(now)
         context.route(f"{ORIGIN}/**", fake.handle)
         # Seed storage once, so tests can change it and reload.
         seed = {"jellyfin_credentials": credentials, "lastwatched-jf": prefs}
