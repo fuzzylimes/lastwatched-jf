@@ -1,5 +1,7 @@
 """List and CSV views, date display, and saved preferences."""
 
+import os
+
 import pytest
 
 from conftest import utc
@@ -97,3 +99,10 @@ def test_invalid_saved_preferences_fall_back_to_defaults(open_app, movies):
     assert app.page.input_value("#sort") == "date"
     assert app.text("#dir") == "Newest first"
     assert app.list_names()[0] == "Zodiac"
+
+
+def test_footer_shows_version(open_app):
+    app = open_app()
+    expected = os.environ.get("EXPECT_VERSION", "dev")   # set when testing a stamped release copy
+    assert app.text("footer #version") == expected
+    assert app.page.get_attribute("footer a", "href") == "https://github.com/fuzzylimes/lastwatched-jf/releases"

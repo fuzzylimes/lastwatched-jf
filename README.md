@@ -11,7 +11,7 @@ Sign in to the Jellyfin web client first; the page reuses that session. Admins c
 - **Dates** show as `Dec 5, 2026` in your local time zone, in both views.
 - **Sorting**: Sort by *Date watched* or *Name*. The button next to it reverses the order (Newest/Oldest first, A → Z/Z → A). In the CSV view you can also click a column header to sort by it, and click it again to reverse.
 
-Your view and sort choices are saved in the browser and restored on your next visit.
+Your view and sort choices are saved in the browser and restored on your next visit. The installed version is shown at the bottom of the page.
 
 ### How much history is loaded
 - **Movies** always load the user's full watch history.
@@ -20,9 +20,12 @@ Your view and sort choices are saved in the browser and restored on your next vi
 Sorting and the CSV view only cover what's loaded. To sort or export every show a user has watched, click **Load all** first.
 
 ## Updating
-Re-run the same `curl` command you used to install (see below). It overwrites the existing file in place, and no restart is needed. Then hard-refresh the page in your browser (Ctrl+Shift+R / Cmd+Shift+R) so you don't get a cached copy.
+Re-run the same `curl` command you used to install (see below). It always downloads the [latest release](https://github.com/fuzzylimes/lastwatched-jf/releases/latest), overwrites the existing file in place, and needs no restart. Then hard-refresh the page in your browser (Ctrl+Shift+R / Cmd+Shift+R) so you don't get a cached copy. The version at the bottom of the page shows what you're running.
 
 The apt hook below does **not** update an existing install. It only puts the file back after a `jellyfin-web` upgrade removes it.
+
+> [!IMPORTANT]
+> Earlier versions of these instructions downloaded from the `main` branch. If you set up the apt hook before releases existed, re-run the hook command below so it downloads releases too.
 
 ## Quick Setup
 Folder location can differ based on installation method. You can run `dirname "$(dpkg -L jellyfin-web | grep -m1 '/index\.html$')"` to help narrow things down.
@@ -30,20 +33,20 @@ Folder location can differ based on installation method. You can run `dirname "$
 Use this `web` folder path in the commands below.
 
 ### Manual
-Download the html file and place it in `/usr/share/jellyfin/web` (or wherever your web folder lives). No restart required.
+Download `lastwatched.html` from the [latest release](https://github.com/fuzzylimes/lastwatched-jf/releases/latest) and place it in `/usr/share/jellyfin/web` (or wherever your web folder lives). No restart required.
 
 ### From Personal Computer
 One liner to ssh into the Jellyfin server and download the HTML page:
 
 ```sh
-ssh <local jellyfin> 'sudo curl -fsSL -o /usr/share/jellyfin/web/lastwatched.html https://raw.githubusercontent.com/fuzzylimes/lastwatched-jf/main/lastwatched.html'
+ssh <local jellyfin> 'sudo curl -fsSL -o /usr/share/jellyfin/web/lastwatched.html https://github.com/fuzzylimes/lastwatched-jf/releases/latest/download/lastwatched.html'
 ```
 
 ### From Jellyfin Server
 One liner from inside the Jellyfin server to grab the HTML page:
 
 ```sh
-sudo curl -fsSL -o /usr/share/jellyfin/web/lastwatched.html https://raw.githubusercontent.com/fuzzylimes/lastwatched-jf/main/lastwatched.html
+sudo curl -fsSL -o /usr/share/jellyfin/web/lastwatched.html https://github.com/fuzzylimes/lastwatched-jf/releases/latest/download/lastwatched.html
 ```
 
 ### Automatic Reinstall (apt-based installs only)
@@ -54,7 +57,7 @@ Run the following command to setup the Jellyfin server to automatically reinstal
 
 ```sh
 sudo tee /etc/apt/apt.conf.d/99-lastwatched-jf >/dev/null <<'EOF'
-DPkg::Post-Invoke-Success {"[ -f /usr/share/jellyfin/web/lastwatched.html ] || curl -fsSL --retry 2 -o /usr/share/jellyfin/web/lastwatched.html https://raw.githubusercontent.com/fuzzylimes/lastwatched-jf/main/lastwatched.html || true";};
+DPkg::Post-Invoke-Success {"[ -f /usr/share/jellyfin/web/lastwatched.html ] || curl -fsSL --retry 2 -o /usr/share/jellyfin/web/lastwatched.html https://github.com/fuzzylimes/lastwatched-jf/releases/latest/download/lastwatched.html || true";};
 EOF
 ```
 
@@ -74,3 +77,13 @@ uv run pytest
 ```
 
 The tests also run on GitHub on every push and pull request.
+
+### Releasing
+Installs download the latest GitHub Release, not `main`, so changes reach users only when you publish one. To publish, tag a commit on `main` and push the tag:
+
+```sh
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+The release workflow runs the tests. If they pass, it publishes a release with `lastwatched.html` attached, and with the version at the bottom of the page set to the tag. The file in the repository always says `dev`. Tags with a suffix, such as `v1.2.0-beta.1`, are published as pre-releases, which installs skip.

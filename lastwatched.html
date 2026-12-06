@@ -88,6 +88,8 @@
     color: var(--dim); font: inherit; font-weight: 600;
   }
   th button:hover, th button.active { color: var(--text); }
+  footer { text-align: center; padding: 0 24px 32px; font-size: 12px; color: var(--dim); }
+  footer a { color: inherit; }
 </style>
 </head>
 <body>
@@ -113,8 +115,16 @@
   <button id="load-all" class="btn" hidden>Load all</button>
 </header>
 <main id="out" aria-busy="true"></main>
+<footer>
+  <a href="https://github.com/fuzzylimes/lastwatched-jf/releases" target="_blank" rel="noopener">lastwatched-jf</a>
+  <span id="version"></span>
+</footer>
 
 <script>
+// Replaced with the release tag (e.g. "v1.2.0") when a release is published.
+// Copies taken straight from the repository show "dev".
+const VERSION = "dev";
+
 const SHOWS_LIMIT = 200;  // episodes scanned for the quick Shows list; "Load all" lifts it
 const IDS_PER_REQUEST = 100;  // keep ?ids= URLs well under server URL-length limits
 
@@ -404,6 +414,7 @@ $("out").onclick = e => {
   const btn = e.target.closest("th button[data-sort]");
   if (btn) sortBy(btn.dataset.sort);
 };
+$("version").textContent = VERSION;
 $("load-all").onclick = loadAllShows;
 $("user").onchange = refresh;
 syncControls();
